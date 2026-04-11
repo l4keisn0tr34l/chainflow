@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { sendTelegramMessage } from "../telegram";
+import { sendTelegramMessage } from "../lib/telegram";
 
 const router = Router();
 
