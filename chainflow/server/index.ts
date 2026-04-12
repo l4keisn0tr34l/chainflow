@@ -3,11 +3,16 @@ dotenv.config();
 
 import express from "express";
 import cors from "cors";
+import { startTelegramBot } from "./connectors/telegram-bot";
 
 const app = express();
 const port = process.env.PORT || 4000;
 
-app.use(cors());
+app.use(
+  cors({
+    origin: ["http://localhost:3000", "http://localhost:3001"],
+  })
+);
 app.use(express.json());
 
 app.get("/", (_req, res) => {
@@ -26,6 +31,8 @@ async function startServer() {
   app.listen(port, () => {
     console.log(`Server running at http://localhost:${port}`);
   });
+
+  startTelegramBot();
 }
 
 startServer().catch((error) => {
