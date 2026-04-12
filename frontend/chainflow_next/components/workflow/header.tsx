@@ -4,6 +4,9 @@ import { Play, Square, Save, Trash2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWorkflowStore } from "@/lib/workflow-store";
 import { useCallback } from "react";
+import { WorkflowsDialog } from "./workflows-dialog";
+import { NodeLibraryDialog } from "./node-library-dialog";
+import { toBackendWorkflow } from "@/lib/backend-workflow";
 
 export function Header() {
   const {
@@ -12,103 +15,49 @@ export function Header() {
     execution,
     startExecution,
     stopExecution,
-    executeStep,
     addLog,
     clearWorkflow,
   } = useWorkflowStore();
 
   const runWorkflow = useCallback(async () => {
-    if (nodes.length === 0) return;
+  if (nodes.length === 0) return;
 
-    startExecution();
+  startExecution();
+  addLog("system", "Preparing workflow for backend execution...");
 
-    // Find trigger nodes (starting points)
-    const triggerNodes = nodes.filter((node) => node.data.nodeType === "trigger");
-    
-    if (triggerNodes.length === 0) {
-      addLog("system", "No trigger nodes found. Add a trigger to start.");
-      stopExecution();
-      return;
-    }
+  try {
+    const backendWorkflow = toBackendWorkflow(nodes, edges);
 
-    // Build adjacency list
-    const adjacencyList = new Map<string, string[]>();
-    edges.forEach((edge) => {
-      if (!adjacencyList.has(edge.source)) {
-        adjacencyList.set(edge.source, []);
-      }
-      adjacencyList.get(edge.source)!.push(edge.target);
+    addLog("system", "Workflow converted successfully.");
+    addLog("system", `Trigger type: ${backendWorkflow.trigger.type}`);
+    addLog("system", `Actions prepared: ${backendWorkflow.actions.length}`);
+
+    const response = await fetch("http://localhost:4000/api/workflow/run", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ workflow: backendWorkflow }),
     });
 
-    // BFS execution simulation
-    const visited = new Set<string>();
-    const queue = triggerNodes.map((n) => n.id);
+    const data = await response.json();
 
-    const executeNext = async () => {
-      if (queue.length === 0) {
-        addLog("system", "Workflow execution completed");
-        stopExecution();
-        return;
-      }
+    if (!response.ok || !data.success) {
+      throw new Error(data.error || "Backend workflow execution failed.");
+    }
 
-      const nodeId = queue.shift()!;
-      if (visited.has(nodeId)) {
-        await executeNext();
-        return;
-      }
-
-      visited.add(nodeId);
-      const node = nodes.find((n) => n.id === nodeId);
-      
-      if (node) {
-        executeStep(nodeId);
-        
-        // Simulate execution based on node type
-        const config = node.data.config;
-        let message = "";
-        
-        if ("triggerType" in config) {
-          if (config.triggerType === "price_change") {
-            message = `Monitoring ${config.asset} for ${config.threshold}% change`;
-          } else if (config.triggerType === "time_based") {
-            message = `Scheduled trigger: ${config.interval}`;
-          } else {
-            message = `Monitoring balance threshold: $${config.threshold}`;
-          }
-        } else if ("conditionType" in config) {
-          if (config.conditionType === "price_comparison") {
-            message = `Checking if ${config.asset} ${config.operator} $${config.value}`;
-          } else if (config.conditionType === "balance_threshold") {
-            message = `Evaluating balance ${config.operator} $${config.value}`;
-          } else {
-            message = `Evaluating market conditions`;
-          }
-        } else if ("actionType" in config) {
-          if (config.actionType === "send_alert") {
-            message = `Alert sent: "${config.message}"`;
-          } else if (config.actionType === "transfer_funds") {
-            message = `Transferred $${config.amount} from ${config.fromAccount} to ${config.toAccount}`;
-          } else if (config.actionType === "execute_trade") {
-            message = `Executed trade: Buy ${config.amount} ${config.targetAsset}`;
-          } else {
-            message = `Logged: "${config.message}"`;
-          }
-        }
-        
-        addLog(nodeId, message);
-
-        // Add connected nodes to queue
-        const nextNodes = adjacencyList.get(nodeId) || [];
-        queue.push(...nextNodes);
-      }
-
-      // Delay for visualization
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      await executeNext();
-    };
-
-    await executeNext();
-  }, [nodes, edges, startExecution, stopExecution, executeStep, addLog]);
+    for (const log of data.result.logs) {
+      addLog("system", log);
+    }
+  } catch (error) {
+    addLog(
+      "system",
+      error instanceof Error ? `Failed: ${error.message}` : "Failed: Unknown error"
+    );
+  } finally {
+    stopExecution();
+  }
+}, [nodes, edges, startExecution, stopExecution, addLog]);
 
   const handleSave = useCallback(() => {
     const workflow = {
@@ -135,6 +84,8 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-2">
+        <NodeLibraryDialog />
+        <WorkflowsDialog />
         <Button
           variant="outline"
           size="sm"
